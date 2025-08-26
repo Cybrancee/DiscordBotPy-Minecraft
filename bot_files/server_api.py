@@ -26,8 +26,8 @@ from typing import Union, Any, Callable, Tuple, List
 
 import mctools
 
-from bot_files.slime_config import config
-from bot_files.slime_utils import lprint, utils, file_utils
+from bot_files.config import config
+from bot_files.utils import lprint, utils, file_utils, sftp_utils
 
 
 class Server_Update:
@@ -243,6 +243,7 @@ class Server_API(Server_Update):
                               top_down_mode: bool = False) -> Union[List, bool]:
         """
         Read the latest.log file under server/logs folder. Can also find a match.
+        Uses SFTP if enabled, otherwise local file access.
 
         Args:
             search (str or list, optional): Check for a matching string or a list of matching strings.
@@ -259,9 +260,23 @@ class Server_API(Server_Update):
             list: Matched lines.
         """
 
+        file_path = config.get_config('server_log_filepath')
+
+        # Use SFTP if enabled
+        if config.get_config('use_sftp'):
+            return sftp_utils.read_server_log(
+                file_path=file_path,
+                search=search,
+                lines=lines,
+                extra_lines=extra_lines,
+                find_all=find_all,
+                stopgap_str=stopgap_str,
+                top_down_mode=top_down_mode
+            )
+
+        # Fallback to local file access
         if not isinstance(search, list): search = [search]
 
-        file_path = config.get_config('server_log_filepath')  # server.properties file as default file.
         if not file_utils.test_file(file_path):
             return False
 

@@ -2,8 +2,8 @@
 import discord
 from discord.ext import commands, tasks
 
-from bot_files.slime_backend import backend
-from bot_files.slime_utils import lprint, utils
+from bot_files.backend import backend
+from bot_files.utils import lprint, utils
 
 
 # ========== Basics: Say, whisper, online players, server command pass through.

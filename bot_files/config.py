@@ -18,7 +18,6 @@ class Config():
 
         # Set default variables. (needed before config_prompts() in run_bot.py to allow usage of defaults)
         self.home_path = os.path.expanduser('~').replace('\\', '//')
-        self.mc_path = f"{self.home_path}//Games//Minecraft"
         self.bot_configs = {}
         self.servers = {'example': {}}
         self.initialize_configs()
@@ -36,10 +35,8 @@ class Config():
         self.failed_ping_limit = 1  # Prevent clogging bot log with failed ping messages.
         self.failed_pings = 0
 
-    def initialize_configs(self, mc_path: str = None) -> None:
-        """Initiates config with correct data and paths, optionally use data from config_prompts() from run_bot.py"""
-
-        if mc_path: self.mc_path = mc_path
+    def initialize_configs(self) -> None:
+        """Initiates config with correct data and paths"""
 
         self.bot_configs = {
             # Use python virtual environment
@@ -55,10 +52,18 @@ class Config():
             # ===== Discord config
             # Disable specific commands.
             'disabled_commands': [],
-            # Set location of Discord bot token using double back slashes '//'
-            # Get Discord bot token at: https://discord.com/developers/applications
-            'bot_token_filepath': f'{self.home_path}//keys//slime_bot.token',
+            # Discord bot token - Get Discord bot token at: https://discord.com/developers/applications
+            'bot_token': '',
             'command_prefix': '?',
+
+            # ===== SFTP Configuration for remote server management
+            'use_sftp': True,
+            'sftp_host': '',
+            'sftp_port': 22,
+            'sftp_username': '',
+            'sftp_password': '',
+            'sftp_private_key_path': '',  # Optional: path to private key file for key-based auth
+            'remote_server_path': '/home/minecraft/servers',  # Base path on remote server
             # Case insensitivity for discord commands. e.g. ?players, ?Players, ?pLaYers will be the same.
             'case_insensitive': True,
             # Can use ?setchannel command or set here, it's to send a startup message in Discord.
@@ -80,11 +85,9 @@ class Config():
             'bot_use_screen': False,
             'bot_screen_name': 'slime_bot',
 
-            # If editing these paths, make sure the 'example' server defaults are updated aswell.
+            # Local paths for bot operation
             'home_path': self.home_path,
             'bot_source_path': self.bot_source_path,
-            'mc_path': self.mc_path,
-            'servers_path': f'{self.mc_path}//servers',
             'user_config_filepath': f'{self.bot_source_path}//user_config.json',
             'bot_log_filepath': f'{self.bot_source_path}//slime_bot.log',
 
@@ -159,13 +162,13 @@ class Config():
                 # Max number of log lines to read. Increase if server is really busy.
                 'log_lines_limit': 500,
 
-                # SELECTED_SERVER will be substituted with server name.
-                'server_path': f'{self.mc_path}//servers//SELECTED_SERVER',
-                'world_backups_path': f'{self.mc_path}//world_backups//SELECTED_SERVER',
-                'server_backups_path': f'{self.mc_path}//server_backups//SELECTED_SERVER',
-                'server_logs_path': f'{self.mc_path}//servers//SELECTED_SERVER//logs',
-                'server_log_filepath': f'{self.mc_path}//servers//SELECTED_SERVER//logs//latest.log',
-                'server_properties_filepath': f'{self.mc_path}//servers//SELECTED_SERVER//server.properties',
+                # Remote server paths - SELECTED_SERVER will be substituted with server name.
+                'server_path': '/home/minecraft/servers/SELECTED_SERVER',
+                'world_backups_path': '/home/minecraft/world_backups/SELECTED_SERVER',
+                'server_backups_path': '/home/minecraft/server_backups/SELECTED_SERVER',
+                'server_logs_path': '/home/minecraft/servers/SELECTED_SERVER/logs',
+                'server_log_filepath': '/home/minecraft/servers/SELECTED_SERVER/logs/latest.log',
+                'server_properties_filepath': '/home/minecraft/servers/SELECTED_SERVER/server.properties',
                 'world_folders': ['world', 'world_nether', 'world_the_end'],
 
                 # For '?links' command. Shows useful websites.
@@ -367,7 +370,7 @@ class Config():
             bool: If successful.
         """
 
-        from bot_files.slime_utils import file_utils
+        from bot_files.utils import file_utils
 
         config_file = config.get_config('user_config_filepath')
         if self._win_mode: config_file = self._win_config_file

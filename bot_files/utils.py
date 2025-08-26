@@ -17,13 +17,15 @@ import inspect
 import datetime
 import requests
 import traceback
+import paramiko
+from io import StringIO
 
 from os import listdir
 from os.path import isdir, isfile, join, exists
 
 from typing import Union, Any, Tuple, List, Dict, Generator
 
-from bot_files.slime_config import config
+from bot_files.config import config
 
 if config.get_config('use_pyenv'):
     try:
@@ -779,6 +781,418 @@ class Utils:
         time.sleep(1)
         return True
 
+
+class SFTP_Utils:
+    """SFTP utilities for remote file operations"""
+
+    def __init__(self):
+        self.client = None
+        self.sftp = None
+        self.connected = False
+
+    def connect(self) -> bool:
+        """
+        Establish SFTP connection using configuration settings.
+
+        Returns:
+            bool: True if connection successful, False otherwise
+        """
+        try:
+            if self.connected:
+                return True
+
+            self.client = paramiko.SSHClient()
+            self.client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+
+            # Get connection details from config
+            host = config.get_config('sftp_host')
+            port = config.get_config('sftp_port', 22)
+            username = config.get_config('sftp_username')
+            password = config.get_config('sftp_password')
+            private_key_path = config.get_config('sftp_private_key_path')
+
+            if not host or not username:
+                lprint("ERROR: SFTP host and username must be configured")
+                return False
+
+            # Set connection timeout to avoid hanging
+            # Use key-based auth if private key is provided, otherwise password
+            if private_key_path and os.path.exists(private_key_path):
+                private_key = paramiko.RSAKey.from_private_key_file(private_key_path)
+                self.client.connect(hostname=host, port=port, username=username, pkey=private_key, timeout=10)
+            elif password:
+                self.client.connect(hostname=host, port=port, username=username, password=password, timeout=10)
+            else:
+                lprint("ERROR: Either SFTP password or private key path must be provided")
+                return False
+
+            self.sftp = self.client.open_sftp()
+            self.connected = True
+            lprint(f"INFO: SFTP connection established to {host}")
+            return True
+
+        except paramiko.AuthenticationException:
+            lprint("ERROR: SFTP authentication failed - check username/password/key")
+            self.disconnect()
+            return False
+        except paramiko.SSHException as e:
+            lprint(f"ERROR: SSH connection failed: {e}")
+            self.disconnect()
+            return False
+        except (ConnectionRefusedError, OSError) as e:
+            lprint(f"ERROR: SFTP connection refused or network error: {e}")
+            self.disconnect()
+            return False
+        except Exception as e:
+            lprint(f"ERROR: Failed to connect to SFTP server: {e}")
+            self.disconnect()
+            return False
+
+    def disconnect(self) -> None:
+        """Close SFTP connection"""
+        try:
+            if self.sftp:
+                self.sftp.close()
+            if self.client:
+                self.client.close()
+        except:
+            pass
+        finally:
+            self.sftp = None
+            self.client = None
+            self.connected = False
+
+    def test_file(self, file_path: str, check_writable: bool = False) -> bool:
+        """
+        Test if a remote file exists and is readable.
+
+        Args:
+            file_path (str): Remote file path to test
+            check_writable (bool): Check if file is writable
+
+        Returns:
+            bool: True if file exists and is accessible
+        """
+        if not self.connect():
+            return False
+
+        try:
+            stat = self.sftp.stat(file_path)
+            # Basic existence check passed
+            if check_writable:
+                # Try to open file for writing to test writability
+                with self.sftp.open(file_path, 'a'):
+                    pass
+            return True
+        except FileNotFoundError:
+            lprint(f"ERROR: Remote file not found: {file_path}")
+            return False
+        except PermissionError:
+            lprint(f"ERROR: Permission denied for remote file: {file_path}")
+            return False
+        except Exception as e:
+            lprint(f"ERROR: Failed to access remote file {file_path}: {e}")
+            return False
+
+    def read_file_generator(self, file_path: str, lines: int = None) -> Union[Generator[str, None, None], bool]:
+        """
+        Read remote file line by line.
+
+        Args:
+            file_path (str): Remote file path
+            lines (int): Maximum number of lines to read
+
+        Yields:
+            str: File lines
+        """
+        if not self.connect():
+            return False
+
+        try:
+            with self.sftp.open(file_path, 'r') as file:
+                line_counter = 0
+                for line in file:
+                    yield line.rstrip('\n\r')
+                    line_counter += 1
+                    if lines is not None and line_counter >= lines:
+                        break
+        except Exception as e:
+            lprint(f"ERROR: Failed to read remote file {file_path}: {e}")
+            return False
+
+    def read_file_lines_reversed(self, file_path: str, lines: int = None) -> Union[Generator[str, None, None], bool]:
+        """
+        Read remote file lines in reverse order (last lines first).
+
+        Args:
+            file_path (str): Remote file path
+            lines (int): Maximum number of lines to read
+
+        Yields:
+            str: File lines in reverse order
+        """
+        if not self.connect():
+            return False
+
+        try:
+            with self.sftp.open(file_path, 'r') as file:
+                all_lines = file.readlines()
+                lines_to_yield = len(all_lines) if lines is None else min(lines, len(all_lines))
+
+                for i in range(lines_to_yield):
+                    yield all_lines[-(i+1)].rstrip('\n\r')
+
+        except Exception as e:
+            lprint(f"ERROR: Failed to read remote file {file_path}: {e}")
+            return False
+
+    def write_file(self, file_path: str, content: str) -> bool:
+        """
+        Write content to remote file.
+
+        Args:
+            file_path (str): Remote file path
+            content (str): Content to write
+
+        Returns:
+            bool: True if successful
+        """
+        if not self.connect():
+            return False
+
+        try:
+            with self.sftp.open(file_path, 'w') as file:
+                file.write(content)
+            lprint(f"INFO: Successfully wrote to remote file: {file_path}")
+            return True
+        except Exception as e:
+            lprint(f"ERROR: Failed to write to remote file {file_path}: {e}")
+            return False
+
+    def test_dir(self, dir_path: str) -> bool:
+        """
+        Test if remote directory exists.
+
+        Args:
+            dir_path (str): Remote directory path
+
+        Returns:
+            bool: True if directory exists
+        """
+        if not self.connect():
+            return False
+
+        try:
+            stat = self.sftp.stat(dir_path)
+            return stat.st_mode & 0o040000 != 0  # Check if it's a directory
+        except:
+            return False
+
+    def create_dir(self, dir_path: str) -> bool:
+        """
+        Create remote directory.
+
+        Args:
+            dir_path (str): Remote directory path to create
+
+        Returns:
+            bool: True if successful
+        """
+        if not self.connect():
+            return False
+
+        try:
+            self.sftp.mkdir(dir_path)
+            lprint(f"INFO: Created remote directory: {dir_path}")
+            return True
+        except Exception as e:
+            lprint(f"ERROR: Failed to create remote directory {dir_path}: {e}")
+            return False
+
+    def delete_file(self, file_path: str) -> bool:
+        """
+        Delete remote file.
+
+        Args:
+            file_path (str): Remote file path to delete
+
+        Returns:
+            bool: True if successful
+        """
+        if not self.connect():
+            return False
+
+        try:
+            self.sftp.remove(file_path)
+            lprint(f"INFO: Deleted remote file: {file_path}")
+            return True
+        except Exception as e:
+            lprint(f"ERROR: Failed to delete remote file {file_path}: {e}")
+            return False
+
+    def read_json(self, file_path: str) -> Union[List[Dict[str, Any]], bool]:
+        """
+        Read and parse JSON from remote file.
+
+        Args:
+            file_path (str): Remote JSON file path
+
+        Returns:
+            List[Dict]: JSON data, or False if failed
+        """
+        if not self.connect():
+            return False
+
+        try:
+            with self.sftp.open(file_path, 'r') as file:
+                content = file.read()
+                return json.loads(content)
+        except FileNotFoundError:
+            lprint(f"ERROR: Remote JSON file not found: {file_path}")
+            return False
+        except json.JSONDecodeError as e:
+            lprint(f"ERROR: Invalid JSON in remote file {file_path}: {e}")
+            return False
+        except Exception as e:
+            lprint(f"ERROR: Failed to read remote JSON file {file_path}: {e}")
+            return False
+
+    def update_property(self, file_path: str, property_name: str, value: str = '') -> Union[str, bool]:
+        """
+        Update a property in a remote properties file.
+
+        Args:
+            file_path (str): Remote properties file path
+            property_name (str): Property name to update
+            value (str): New value (empty to just read current value)
+
+        Returns:
+            str: Current/updated property line, or False if failed
+        """
+        if not self.connect():
+            return False
+
+        try:
+            # Read the entire file
+            with self.sftp.open(file_path, 'r') as file:
+                lines = file.readlines()
+
+            return_line = None
+            updated_lines = []
+
+            for line in lines:
+                split_line = line.strip().split('=', 1)
+                if len(split_line) > 1 and property_name in split_line[0]:
+                    if value:
+                        # Update the property
+                        new_line = f"{split_line[0]}={value}\n"
+                        updated_lines.append(new_line)
+                        return_line = new_line.strip()
+                    else:
+                        # Just return current value
+                        updated_lines.append(line)
+                        return_line = line.strip()
+                else:
+                    updated_lines.append(line)
+
+            # Write back to file if we updated something
+            if value and return_line:
+                with self.sftp.open(file_path, 'w') as file:
+                    file.writelines(updated_lines)
+                lprint(f"INFO: Updated property {property_name} in {file_path}")
+
+            return return_line if return_line else False
+
+        except Exception as e:
+            lprint(f"ERROR: Failed to update property in remote file {file_path}: {e}")
+            return False
+
+    def get_property(self, file_path: str, property_name: str) -> Union[str, bool]:
+        """
+        Get a property value from a remote properties file.
+
+        Args:
+            file_path (str): Remote properties file path
+            property_name (str): Property name to get
+
+        Returns:
+            str: Property line, or False if not found
+        """
+        return self.update_property(file_path, property_name)
+
+    def read_server_log(self, file_path: str, search: Union[str, List[str]] = None, lines: int = 15,
+                       extra_lines: int = 0, find_all: bool = False, stopgap_str: str = None,
+                       top_down_mode: bool = False) -> Union[List[str], bool]:
+        """
+        Read remote server log file with search functionality.
+
+        Args:
+            file_path (str): Remote log file path
+            search: String or list of strings to search for
+            lines (int): Number of lines to return
+            extra_lines (int): Additional lines for multi-line outputs
+            find_all (bool): Find all occurrences
+            stopgap_str (str): Stop search when this string is found
+            top_down_mode (bool): Search from top to bottom
+
+        Returns:
+            List[str]: Matched log lines, or False if failed
+        """
+        if not self.connect():
+            lprint("ERROR: Cannot read server log - SFTP connection failed")
+            return False
+
+        try:
+            # Check if file exists first
+            if not self.test_file(file_path):
+                lprint(f"ERROR: Remote log file not found: {file_path}")
+                return False
+
+            if not isinstance(search, list):
+                search = [search]
+
+            matched_lines = []
+            extra_lines_buffer = []
+
+            # Choose reading method based on direction
+            if top_down_mode:
+                lines_generator = self.read_file_generator(file_path)
+            else:
+                lines_generator = self.read_file_lines_reversed(file_path)
+
+            if lines_generator is False:
+                return False
+
+            for line in lines_generator:
+                # Check if line matches search criteria
+                if search[0] is None or any(str(s).lower() in line.lower() for s in search if s):
+                    matched_lines.append(line)
+                    if not find_all:
+                        break
+
+                # Handle extra lines for multi-line outputs
+                if extra_lines:
+                    extra_lines_buffer.append(line)
+                    if len(extra_lines_buffer) > extra_lines + 1:
+                        extra_lines_buffer.pop(0)
+
+                # Stop conditions
+                if (stopgap_str and stopgap_str in line) or len(matched_lines) >= lines:
+                    break
+
+            # Combine matched lines with extra lines
+            result = matched_lines + extra_lines_buffer
+            return list(reversed(result)) if not top_down_mode else result
+
+        except FileNotFoundError:
+            lprint(f"ERROR: Remote log file not found: {file_path}")
+            return False
+        except Exception as e:
+            lprint(f"ERROR: Failed to read remote log file {file_path}: {e}")
+            return False
+
+
 file_utils = File_Utils()
+sftp_utils = SFTP_Utils()
 proc_utils = Proc_Utils()
 utils = Utils()

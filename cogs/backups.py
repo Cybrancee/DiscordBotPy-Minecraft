@@ -4,13 +4,19 @@ from os.path import join
 import discord
 from discord.ext import commands
 
-from bot_files.slime_backend import backend
-from bot_files.slime_config import config
-from bot_files.slime_utils import lprint, file_utils, utils
+from bot_files.backend import backend
+from bot_files.config import config
+from bot_files.utils import lprint, file_utils, utils, sftp_utils
 from bot_files.discord_components import comps
 
 
 start_button = [['Start Server', 'serverstart', '\U0001F680']]
+
+def check_backup_support():
+    """Check if backup operations are supported with current configuration"""
+    if config.get_config('use_sftp'):
+        return False, "**ERROR:** Backup operations are not yet supported with SFTP configuration. This feature is planned for future updates."
+    return True, None
 
 class World_Backups(commands.Cog):
     def __init__(self, bot):
@@ -30,6 +36,11 @@ class World_Backups(commands.Cog):
             ?saves
             ?saves 15
         """
+
+        supported, error_msg = check_backup_support()
+        if not supported:
+            await backend.send_msg(error_msg)
+            return
 
         worlds = file_utils.enum_dirs_for_discord(config.get_config('world_backups_path'), 'd')
         lprint(ctx, f"Fetched {amount} world saves")

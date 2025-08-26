@@ -4,6 +4,7 @@ bs4==0.0.1
 discord.py==2.0.1
 file-read-backwards==2.0.0
 mctools==1.2.0
+paramiko
 psutil
 requests
 aiohttp

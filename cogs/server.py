@@ -5,9 +5,9 @@ from os.path import join, isdir, isfile
 import discord
 from discord.ext import commands, tasks
 
-from bot_files.slime_backend import backend
-from bot_files.slime_config import config
-from bot_files.slime_utils import lprint, utils, file_utils
+from bot_files.backend import backend
+from bot_files.config import config
+from bot_files.utils import lprint, utils, file_utils, sftp_utils
 from bot_files.discord_components import comps
 
 
@@ -203,34 +203,24 @@ class Server_Admin(commands.Cog):
     @commands.command(aliases=['sscan'])
     async def serverscan(self, ctx, *name):
         """
-        Check if new serer folder has been added.
+        Check if new server folder has been added.
+        Note: This command is not supported with SFTP configuration.
 
         Usage:
             ?serverscan
             ?sscan
         """
 
+        if config.get_config('use_sftp'):
+            await backend.send_msg("**ERROR:** Server scanning is not supported with SFTP configuration. Please manually add servers using the configuration.")
+            return False
+
         new_servers_found = False
 
         await backend.send_msg("***Scanning for new servers...***")
-        servers_path = config.get_config('servers_path')
-        if not file_utils.test_dir(servers_path):
-            await backend.send_msg(f"**ERROR:** Unable to scan path for server folders: `{servers_path}`")
-            return False
-
-        for folder in listdir(servers_path):
-            # Checks if server already in 'slime_vars.servers' dict, and if 'folder' is actually a folder.
-            if folder not in config.servers and isdir(join(config.get_config('servers_path'), folder)):
-                config.new_server_configs(folder)  # Create new folder and configs.
-
-                await backend.send_msg(f"**added:** `{folder}`")
-                lprint(ctx, f"INFO: Added server: {folder}")
-                new_servers_found = True
-
-        if not new_servers_found:
-            await backend.send_msg("No new servers found.")
-        else:
-            await ctx.invoke(self.bot.get_command('serverselect'))  # Shows all servers in Discord embed
+        # This functionality is disabled for SFTP mode
+        await backend.send_msg("**ERROR:** Server scanning requires local file access.")
+        return False
 
     @commands.command(aliases=['updateserver', 'su', 'update'])
     async def serverupdate(self, ctx, now=''):
@@ -386,13 +376,40 @@ class Server_Admin(commands.Cog):
     async def propertiesall(self, ctx):
         """Shows full server properties file."""
 
-        if not isfile(config.get_config('server_properties_filepath')):
-            await backend.send_msg('**ERROR:** Could not get server properties file')
-            return
-        with open(config.get_config('server_properties_filepath'), 'rb') as f:
-            await backend.send_msg(file=discord.File(f, config.get_config('server_properties_filepath')))
+        file_path = config.get_config('server_properties_filepath')
 
-        #await ctx.invoke(self.bot.get_command('properties'), target_property='all')
+        # Use SFTP if enabled
+        if config.get_config('use_sftp'):
+            if not sftp_utils.test_file(file_path):
+                await backend.send_msg('**ERROR:** Could not access remote server properties file')
+                return
+
+            try:
+                # Read the remote file content
+                if sftp_utils.connect():
+                    with sftp_utils.sftp.open(file_path, 'r') as remote_file:
+                        content = remote_file.read()
+
+                    # Create a temporary file-like object to send as Discord attachment
+                    import io
+                    # Handle both string and bytes content
+                    if isinstance(content, str):
+                        file_obj = io.BytesIO(content.encode('utf-8'))
+                    else:
+                        file_obj = io.BytesIO(content)
+                    await backend.send_msg(file=discord.File(file_obj, filename='server.properties'))
+                else:
+                    await backend.send_msg('**ERROR:** Could not connect to SFTP server')
+            except Exception as e:
+                await backend.send_msg(f'**ERROR:** Failed to read remote properties file: {e}')
+                return
+        else:
+            # Fallback to local file access
+            if not isfile(file_path):
+                await backend.send_msg('**ERROR:** Could not get server properties file')
+                return
+            with open(file_path, 'rb') as f:
+                await backend.send_msg(file=discord.File(f, file_path))
 
     @commands.command(aliases=['serveronlinemode', 'omode', 'om'])
     async def onlinemode(self, ctx, mode=''):

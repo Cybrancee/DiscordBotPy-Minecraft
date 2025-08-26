@@ -4,9 +4,9 @@ import asyncio
 import discord
 from discord.ext import commands
 
-from bot_files.slime_backend import backend
-from bot_files.slime_config import config
-from bot_files.slime_utils import lprint, file_utils, utils
+from bot_files.backend import backend
+from bot_files.config import config
+from bot_files.utils import lprint, file_utils, utils, sftp_utils
 from bot_files.discord_components import comps
 
 
@@ -516,11 +516,25 @@ class Permissions(commands.Cog):
     async def oplist(self, ctx):
         """Show list of server operators."""
 
-        op_players = [f"`{i['name']}`" for i in file_utils.read_json(os.path.join(config.get_config('server_path'),'ops.json'))]
-        if op_players:
-            await backend.send_msg(f"**OP List** :scroll:")
-            await backend.send_msg('\n'.join(op_players))
-        else: await backend.send_msg("No players are OP.")
+        ops_file_path = os.path.join(config.get_config('server_path'), 'ops.json')
+
+        # Handle SFTP vs local file access
+        if config.get_config('use_sftp'):
+            # Use SFTP to read the ops.json file
+            ops_data = sftp_utils.read_json(ops_file_path)
+        else:
+            # Local file access
+            ops_data = file_utils.read_json(ops_file_path)
+
+        if ops_data and isinstance(ops_data, list):
+            op_players = [f"`{i['name']}`" for i in ops_data if isinstance(i, dict) and 'name' in i]
+            if op_players:
+                await backend.send_msg(f"**OP List** :scroll:")
+                await backend.send_msg('\n'.join(op_players))
+            else:
+                await backend.send_msg("No players are OP.")
+        else:
+            await backend.send_msg("**ERROR:** Could not read ops.json file.")
 
         lprint(ctx, f"Fetched server operators list")
 

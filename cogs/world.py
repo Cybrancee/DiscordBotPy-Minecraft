@@ -1,7 +1,7 @@
 from discord.ext import commands
 
-from bot_files.slime_backend import backend
-from bot_files.slime_utils import lprint
+from bot_files.backend import backend
+from bot_files.utils import lprint
 
 
 # ========== World: weather, time.

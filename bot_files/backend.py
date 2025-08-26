@@ -25,8 +25,8 @@ from discord.ext.commands import Bot, Context
 import mctools
 
 from bot_files.server_api import Server_API, Server_API_Screen, Server_API_Subprocess, Server_API_Rcon, Server_API_Tmux
-from bot_files.slime_config import config
-from bot_files.slime_utils import lprint, utils, file_utils
+from bot_files.config import config
+from bot_files.utils import lprint, utils, file_utils, sftp_utils
 
 class Backend:
     # The order of this dictionary determines the priority of which API to use if multiple are enabled in configs.
@@ -364,6 +364,20 @@ class Backend:
 
     # ===== File reading and writing
     async def read_server_log(self, *args, **kwargs):
+        # Use SFTP if enabled
+        if config.get_config('use_sftp'):
+            try:
+                result = await self.server_api.read_server_log(*args, **kwargs)
+                if result is not False:
+                    return result
+                else:
+                    lprint("WARNING: SFTP log reading failed, check connection")
+                    return False
+            except Exception as e:
+                lprint(f"ERROR: SFTP log reading failed: {e}")
+                return False
+
+        # Fallback to local file access
         if not config.get_config('server_files_access'):
             return False
 
@@ -371,8 +385,8 @@ class Backend:
 
     async def update_property(self, property_name=None, value: str = '') -> Union[str, bool]:
         """
-        Edits server.properties file if received target_property and value. Edits inplace with fileinput
-        If receive no value, will return current set value if property exists.
+        Edits server.properties file if received target_property and value.
+        Uses SFTP if enabled, otherwise local file access.
 
         Args:
             property_name str(None): Find Minecraft server property.
@@ -383,10 +397,16 @@ class Backend:
             bool: Returns False if property not found.
         """
 
+        file_path = config.get_config('server_properties_filepath')
+
+        # Use SFTP if enabled
+        if config.get_config('use_sftp'):
+            return sftp_utils.update_property(file_path, property_name, value)
+
+        # Fallback to local file access
         if not config.get_config('server_files_access'):
             return False
 
-        file_path = config.get_config('server_properties_filepath')
         if not file_utils.test_file(file_path):
             return False
 
@@ -418,6 +438,12 @@ class Backend:
             bool: If value not found or if not able to access file.
         """
 
+        # Use SFTP if enabled
+        if config.get_config('use_sftp'):
+            file_path = config.get_config('server_properties_filepath')
+            return sftp_utils.get_property(file_path, property_name)
+
+        # Fallback to local file access
         if config.get_config('server_files_access'):
             if data := await self.update_property(property_name):
                 return data
@@ -486,17 +512,10 @@ class Backend:
             bool: If update successful.
         """
 
-        # Updates folder name if name changed.
+        # Note: Server folder renaming is not supported with SFTP in this implementation
+        # This would require SFTP directory operations which are complex
         if server_name != new_server_data['server_name']:
-            original_path = config.servers[server_name]['server_path']
-            new_path = join(config.get_config('servers_path'), new_server_data['server_name'])
-            if os.path.isdir(original_path) is False:
-                return False
-
-            try: os.rename(original_path, new_path)
-            except:
-                return False
-            lprint(f"Renamed server folder: {original_path} > {new_path}")
+            lprint("INFO: Server folder renaming not supported with SFTP configuration")
 
         # Updates server configs.
         if config.update_server_configs(server_name, new_server_data):

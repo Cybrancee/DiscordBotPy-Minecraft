@@ -6,9 +6,9 @@ import asyncio
 import discord
 from discord.ext import commands, tasks
 
-from bot_files.slime_backend import backend
+from bot_files.backend import backend
 from run_bot import __version__, __date__, __author__, config
-from bot_files.slime_utils import lprint, file_utils, utils
+from bot_files.utils import lprint, file_utils, utils, sftp_utils
 from bot_files.discord_components import comps, buttons_dict
 
 
@@ -119,6 +119,46 @@ class Slime_Bot_Commands(commands.Cog):
         os.system('git stash && git pull')
 
         await ctx.invoke(self.bot.get_command("botrestart"))
+
+    @commands.command(aliases=['sftptest', 'testsftp'])
+    async def sftpconnection(self, ctx):
+        """Test SFTP connection and configuration."""
+
+        if not config.get_config('use_sftp'):
+            await backend.send_msg("**INFO:** SFTP is not enabled. Set 'use_sftp' to true in configuration.")
+            return
+
+        await backend.send_msg("***Testing SFTP Connection...*** :satellite:")
+
+        # Test connection
+        if sftp_utils.connect():
+            await backend.send_msg("✅ **SFTP Connection:** Successful")
+
+            # Test file access
+            server_path = config.get_config('server_path')
+            if sftp_utils.test_dir(server_path):
+                await backend.send_msg(f"✅ **Server Directory:** Accessible at `{server_path}`")
+            else:
+                await backend.send_msg(f"❌ **Server Directory:** Cannot access `{server_path}`")
+
+            # Test properties file
+            props_path = config.get_config('server_properties_filepath')
+            if sftp_utils.test_file(props_path):
+                await backend.send_msg(f"✅ **Properties File:** Found at `{props_path}`")
+            else:
+                await backend.send_msg(f"❌ **Properties File:** Not found at `{props_path}`")
+
+            # Test log file
+            log_path = config.get_config('server_log_filepath')
+            if sftp_utils.test_file(log_path):
+                await backend.send_msg(f"✅ **Log File:** Found at `{log_path}`")
+            else:
+                await backend.send_msg(f"❌ **Log File:** Not found at `{log_path}`")
+
+            sftp_utils.disconnect()
+        else:
+            await backend.send_msg("❌ **SFTP Connection:** Failed")
+            await backend.send_msg("Check your SFTP configuration (host, port, username, password/key)")
 
     @commands.command()
     async def help2(self, ctx):
@@ -386,7 +426,12 @@ class Discord_Components_Funcs(commands.Cog):
             params = ["**Buttons**", 'update_server_panel', 'Choose what buttons to show']
 
         elif mode == 'servers':
-            select_options, total_pages = utils.group_items(file_utils.enum_dirs_for_discord(config.get_config('servers_path'), 'ds'))
+            # For SFTP mode, we'll use the configured servers instead of scanning directories
+            if config.get_config('use_sftp'):
+                server_list = [[server_name, server_name, False] for server_name in config.servers.keys()]
+                select_options, total_pages = utils.group_items(server_list)
+            else:
+                select_options, total_pages = utils.group_items(file_utils.enum_dirs_for_discord(config.get_config('servers_path'), 'ds'))
             if not select_options: select_options, total_pages = [[['No Servers', '_', True]]], 1
             buttons2 = [['Select', 'serverselect bmode', '\U0001F446'], ['Info', 'serverinfo bmode', '\U00002139'], ['Edit', 'serveredit interaction', '\U0000270F'],
                         ['Copy', 'servercopy interaction', '\U0001F1E8'], ['New', 'servernew interaction', '\U0001F195'], ['Delete', 'serverdelete bmode', '\U0001F5D1'],
